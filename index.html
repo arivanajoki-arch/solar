@@ -6,12 +6,14 @@
 <title>Sun path</title>
 <style>
   :root {
+    color-scheme: light;
     --bg:#f3f5f9; --card:#ffffff; --fg:#1a2130; --muted:#5f6b82; --line:#d5dbe6;
     --btn:#e8ecf4; --btn-on:#2563eb; --btn-on-fg:#ffffff;
     --sky-top:#f4faff; --sky-edge:#8cc4f2; --sun:#f59e0b; --track:#e0452b;
     --hour:#1a2130; --grid:rgba(20,40,70,.25); --horizon:#1a2130;
   }
   :root[data-theme="dark"] {
+    color-scheme: dark;
     --bg:#0c0f14; --card:#151a22; --fg:#e7ebf2; --muted:#8e99b0; --line:#2a3240;
     --btn:#222a37; --btn-on:#3b82f6; --btn-on-fg:#ffffff;
     --sky-top:#22355e; --sky-edge:#060a14; --sun:#ffc53d; --track:#ff7a5c;
@@ -24,7 +26,10 @@
   header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
     gap: 10px; padding: 12px 16px; }
   h1 { font-size: 18px; margin: 0; }
-  .controls { display: flex; gap: 8px; flex-wrap: wrap; }
+  .controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .dateBar { display: flex; gap: 4px; align-items: center; }
+  input[type="date"] { font: inherit; color: var(--fg); background: var(--card);
+    border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; }
   button { font: inherit; color: var(--fg); background: var(--btn); border: 1px solid var(--line);
     border-radius: 8px; padding: 6px 12px; cursor: pointer; }
   button[aria-pressed="true"] { background: var(--btn-on); color: var(--btn-on-fg); border-color: transparent; }
@@ -77,6 +82,12 @@
 <header>
   <h1>Sun path</h1>
   <div class="controls">
+    <div class="dateBar">
+      <button id="prevDay" type="button" aria-label="Previous day">‹</button>
+      <input id="dateInput" type="date" aria-label="Date">
+      <button id="nextDay" type="button" aria-label="Next day">›</button>
+      <button id="todayBtn" type="button">Today</button>
+    </div>
     <button id="f12" type="button" aria-pressed="true">12 h</button>
     <button id="f24" type="button" aria-pressed="false">24 h</button>
   </div>
@@ -84,14 +95,14 @@
 
 <main>
   <div id="dialWrap">
-    <svg id="dial" viewBox="-125 -125 250 250" role="img" aria-label="Sun path across the sky today"></svg>
+    <svg id="dial" viewBox="-125 -125 250 250" role="img" aria-label="Sun path across the sky"></svg>
   </div>
 
   <aside class="panel">
     <section class="card">
-      <h2>Now</h2>
+      <h2>Sun now</h2>
       <dl>
-        <dt>Local time</dt><dd id="clock">—</dd>
+        <dt>Time</dt><dd id="clock">—</dd>
         <dt>Time zone</dt><dd id="tz">—</dd>
         <dt>Azimuth</dt><dd id="sunAz">—</dd>
         <dt>Elevation</dt><dd id="sunEl">—</dd>
@@ -100,8 +111,9 @@
     </section>
 
     <section class="card">
-      <h2>Today</h2>
+      <h2>Day</h2>
       <dl>
+        <dt>Date</dt><dd id="dateLong">—</dd>
         <dt>Sunrise</dt><dd id="sunrise">—</dd>
         <dt>Sunset</dt><dd id="sunset">—</dd>
         <dt>Time above horizon</dt><dd id="daylight">—</dd>
@@ -110,8 +122,26 @@
     </section>
 
     <section class="card">
+      <h2>Twilight (dawn – dusk)</h2>
+      <dl>
+        <dt>Civil (sun −6°)</dt><dd id="twCivil">—</dd>
+        <dt>Nautical (sun −12°)</dt><dd id="twNaut">—</dd>
+        <dt>Astronomical (sun −18°)</dt><dd id="twAstro">—</dd>
+      </dl>
+    </section>
+
+    <section class="card">
+      <h2>Golden and blue hour</h2>
+      <dl>
+        <dt>Golden hour (sun −4° to 6°)</dt><dd id="golden">—</dd>
+        <dt>Blue hour (sun −6° to −4°)</dt><dd id="blue">—</dd>
+      </dl>
+    </section>
+
+    <section class="card">
       <h2>Location</h2>
       <dl>
+        <dt>Place</dt><dd id="place">Not set</dd>
         <dt>Coordinates</dt><dd id="loc">Not set</dd>
         <dt>Source</dt><dd id="locMeta">—</dd>
       </dl>
@@ -140,14 +170,27 @@
 
   var $ = function (id) { return document.getElementById(id); };
   var svg = $('dial');
-  var loc = null;          // {lat, lon, acc, source, time}
+  var loc = null;          // {lat, lon, acc, source, time, place}
   var day = null;          // computed day information
   var fmt24 = false;
+  var follow = true;       // true when the selected date is today (keeps it on today across midnight)
+  var selStart = startOfDay(Date.now());  // local midnight of the selected date (ms)
   var hourGroup, trackAll, trackDay, sunG, watchdog = null;
 
   // ---------- storage helpers (localStorage can throw in some privacy modes) ----------
   function store(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
   function load(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+
+  // ---------- date helpers ----------
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+  function startOfDay(ms) { var d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
+  function addDays(ms, n) { var d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n).getTime(); }
+  function ymd(ms) { var d = new Date(ms); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function parseYmd(s) {
+    var p = String(s).split('-').map(Number);
+    if (p.length !== 3 || p.some(isNaN)) return null;
+    return new Date(p[0], p[1] - 1, p[2]).getTime();
+  }
 
   // ---------- SVG helpers ----------
   function mk(name, attrs, parent) {
@@ -198,39 +241,80 @@
     return { az: az, el: elev };
   }
 
-  // ---------- day computation: samples, crossings, daylight ----------
-  function computeDay(ref) {
-    var y = ref.getFullYear(), m = ref.getMonth(), d = ref.getDate();
-    var start = new Date(y, m, d).getTime();
-    var end = new Date(y, m, d + 1).getTime();
+  // ---------- day computation: samples, crossings, daylight, twilight, golden/blue hour ----------
+  function computeDay(start) {
+    var end = addDays(start, 1);
     var N = Math.round((end - start) / 60000);
     var step = (end - start) / N;
-    var s = [];
-    for (var i = 0; i <= N; i++) {
+    var s = [], i;
+    for (i = 0; i <= N; i++) {
       var t = start + i * step;
       var p = sunPosition(t, loc.lat, loc.lon);
       s.push({ t: t, az: p.az, el: p.el });
     }
-    var crossings = [], daylight = 0;
-    for (i = 1; i < s.length; i++) {
-      var a = s[i - 1].el - H0, b = s[i].el - H0, dt = s[i].t - s[i - 1].t;
-      if ((a < 0) !== (b < 0)) crossings.push({ t: s[i - 1].t + a / (a - b) * dt, up: b >= 0 });
-      if (a >= 0 && b >= 0) daylight += dt;
-      else if (a >= 0) daylight += dt * a / (a - b);
-      else if (b >= 0) daylight += dt * b / (b - a);
+
+    // All times the sun's centre crosses the given elevation during the day.
+    function cross(thr) {
+      var out = [];
+      for (var j = 1; j < s.length; j++) {
+        var a = s[j - 1].el - thr, b = s[j].el - thr;
+        if ((a < 0) !== (b < 0)) out.push({ t: s[j - 1].t + a / (a - b) * (s[j].t - s[j - 1].t), up: b >= 0 });
+      }
+      return out;
     }
-    var ups = crossings.filter(function (c) { return c.up; });
-    var downs = crossings.filter(function (c) { return !c.up; });
+    // First rise and last set at a given depth. Null when that depth is not reached.
+    function twilight(thr) {
+      var c = cross(thr);
+      var ups = c.filter(function (x) { return x.up; });
+      var downs = c.filter(function (x) { return !x.up; });
+      return { dawn: ups.length ? ups[0].t : null, dusk: downs.length ? downs[downs.length - 1].t : null };
+    }
+    // Intervals during which the sun's centre is between lo and hi degrees.
+    function bands(lo, hi) {
+      var ev = [];
+      cross(lo).forEach(function (c) { ev.push({ t: c.t, up: c.up, tag: 'lo' }); });
+      cross(hi).forEach(function (c) { ev.push({ t: c.t, up: c.up, tag: 'hi' }); });
+      ev.sort(function (a, b) { return a.t - b.t; });
+      var out = [], inside = s[0].el >= lo && s[0].el <= hi, startT = inside ? s[0].t : null;
+      ev.forEach(function (e) {
+        // Rising through lo or falling through hi enters the band; the opposite leaves it.
+        var enter = e.tag === 'lo' ? e.up : !e.up;
+        if (enter && !inside) { inside = true; startT = e.t; }
+        else if (!enter && inside) { inside = false; out.push({ a: startT, b: e.t }); }
+      });
+      if (inside) out.push({ a: startT, b: s[N].t });
+      return out;
+    }
+
+    var rise = cross(H0);
+    var daylight = 0;
+    for (i = 1; i < s.length; i++) {
+      var a2 = s[i - 1].el - H0, b2 = s[i].el - H0, dt = s[i].t - s[i - 1].t;
+      if (a2 >= 0 && b2 >= 0) daylight += dt;
+      else if (a2 >= 0) daylight += dt * a2 / (a2 - b2);
+      else if (b2 >= 0) daylight += dt * b2 / (b2 - a2);
+    }
+    var riseUps = rise.filter(function (c) { return c.up; });
+    var riseDowns = rise.filter(function (c) { return !c.up; });
+
+    // Solar noon (highest sample) separates morning from evening periods.
+    var maxI = 0;
+    for (i = 1; i < s.length; i++) if (s[i].el > s[maxI].el) maxI = i;
+
     return {
-      key: ref.toDateString(),
-      date: new Date(y, m, d),
+      start: start,
+      N: N,
       s: s,
-      crossings: crossings,
+      rise: rise,
+      noonT: s[maxI].t,
       daylight: daylight,
-      sunrise: ups.length ? ups[0].t : null,
-      sunset: downs.length ? downs[downs.length - 1].t : null,
+      sunrise: riseUps.length ? riseUps[0].t : null,
+      sunset: riseDowns.length ? riseDowns[riseDowns.length - 1].t : null,
       startsUp: s[0].el >= H0,
-      endsUp: s[s.length - 1].el >= H0
+      endsUp: s[N].el >= H0,
+      twi: { civil: twilight(-6), nautical: twilight(-12), astro: twilight(-18) },
+      golden: bands(-4, 6),
+      blue: bands(-6, -4)
     };
   }
 
@@ -296,9 +380,10 @@
 
   function drawHours() {
     hourGroup.innerHTML = '';
+    var base = new Date(day.start);
     for (var h = 0; h < 24; h++) {
-      var t = new Date(day.date.getFullYear(), day.date.getMonth(), day.date.getDate(), h);
-      var p = sunPosition(t.getTime(), loc.lat, loc.lon);
+      var t = new Date(base.getFullYear(), base.getMonth(), base.getDate(), h).getTime();
+      var p = sunPosition(t, loc.lat, loc.lon);
       if (p.el < 0) continue;
       var q = project(p.az, p.el);
       mk('circle', { cx: q[0], cy: q[1], r: 1.3, class: 'hour-dot' }, hourGroup);
@@ -306,15 +391,25 @@
     }
   }
 
+  function placeSun(p) {
+    if (p.el >= -20) {
+      var q = project(p.az, p.el);
+      sunG.setAttribute('transform', 'translate(' + q[0].toFixed(2) + ',' + q[1].toFixed(2) + ')');
+      sunG.style.display = '';
+    } else {
+      sunG.style.display = 'none';
+    }
+  }
+
   // ---------- formatting ----------
-  function pad(n) { return n < 10 ? '0' + n : '' + n; }
   function fmtClockParts(h, m) {
     if (fmt24) return pad(h) + ':' + pad(m);
     return (h % 12 || 12) + ':' + pad(m) + (h < 12 ? ' AM' : ' PM');
   }
   function fmtTime(ms) { var d = new Date(ms); return fmtClockParts(d.getHours(), d.getMinutes()); }
   function fmtHour(h) { return fmt24 ? pad(h) + ':00' : (h % 12 || 12) + (h < 12 ? ' AM' : ' PM'); }
-  function fmtClock(d) {
+  function fmtClock(ms) {
+    var d = new Date(ms);
     var h = d.getHours(), m = d.getMinutes(), s = d.getSeconds();
     if (fmt24) return pad(h) + ':' + pad(m) + ':' + pad(s);
     return (h % 12 || 12) + ':' + pad(m) + ':' + pad(s) + (h < 12 ? ' AM' : ' PM');
@@ -325,32 +420,60 @@
   }
   function fmtCoord(v, pos, neg) { return Math.abs(v).toFixed(4) + '° ' + (v >= 0 ? pos : neg); }
   function set(id, text) { $(id).textContent = text; }
+  function rangeText(tw) {
+    if (tw.dawn == null && tw.dusk == null) return 'Does not occur';
+    return (tw.dawn != null ? fmtTime(tw.dawn) : '—') + ' – ' + (tw.dusk != null ? fmtTime(tw.dusk) : '—');
+  }
+  // Lists intervals as "Morning 06:10 – 06:45, Evening 17:20 – 17:55".
+  function bandText(list) {
+    if (!list.length) return 'Does not occur';
+    return list.map(function (iv) {
+      var part = iv.a <= day.noonT && iv.b <= day.noonT ? 'Morning' : (iv.a >= day.noonT ? 'Evening' : '');
+      var span = fmtTime(iv.a) + ' – ' + fmtTime(iv.b);
+      return part ? part + ' ' + span : span;
+    }).join(', ');
+  }
 
   // ---------- rendering of text panels ----------
-  function renderInfo(now) {
-    var p = sunPosition(now.getTime(), loc.lat, loc.lon);
-    set('clock', fmtClock(now));
+  function renderSun(p, ms) {
+    set('clock', fmtClock(ms));
     set('sunAz', p.az.toFixed(1) + '° (' + COMPASS[Math.round(p.az / 22.5) % 16] + ')');
     set('sunEl', p.el.toFixed(1) + '°');
     set('sunState', p.el >= H0 ? 'Above horizon' : 'Below horizon');
+  }
+
+  function renderDay(nowMs) {
+    set('dateLong', new Date(day.start).toLocaleDateString(undefined,
+      { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' }));
 
     var sr = day.sunrise != null ? fmtTime(day.sunrise)
-           : (day.startsUp ? 'Up since 00:00' : 'No sunrise today');
+           : (day.startsUp ? 'Up all day' : 'No sunrise');
     var ss = day.sunset != null ? fmtTime(day.sunset)
-           : (day.endsUp ? 'After midnight' : 'No sunset today');
+           : (day.endsUp ? 'Up all day' : 'No sunset');
     set('sunrise', sr);
     set('sunset', ss);
     set('daylight', fmtDuration(day.daylight));
 
-    var nowT = now.getTime();
-    var next = day.crossings.filter(function (c) { return c.t > nowT; })[0];
-    set('nextEvent', next
-      ? (next.up ? 'Sunrise' : 'Sunset') + ' in ' + fmtDuration(next.t - nowT)
+    // Next event is only meaningful for today.
+    var next = follow ? day.rise.filter(function (c) { return c.t > nowMs; })[0] : null;
+    set('nextEvent', !follow ? '—'
+      : next ? (next.up ? 'Sunrise' : 'Sunset') + ' in ' + fmtDuration(next.t - nowMs)
       : 'No more sun events today');
+
+    set('twCivil', rangeText(day.twi.civil));
+    set('twNaut', rangeText(day.twi.nautical));
+    set('twAstro', rangeText(day.twi.astro));
+
+    set('golden', bandText(day.golden));
+    set('blue', bandText(day.blue));
   }
 
   function renderLocation() {
-    if (!loc) { set('loc', 'Not set'); set('locMeta', '—'); $('mapLink').hidden = true; return; }
+    if (!loc) {
+      set('loc', 'Not set'); set('locMeta', '—'); set('place', 'Not set');
+      $('mapLink').hidden = true; return;
+    }
+    set('place', loc.place === undefined ? 'Looking up…' : loc.place);
     set('loc', fmtCoord(loc.lat, 'N', 'S') + ',  ' + fmtCoord(loc.lon, 'E', 'W'));
     var src = { device: 'Device location', manual: 'Entered manually', saved: 'Saved (last known)' }[loc.source] || '—';
     var acc = loc.acc ? ' · ±' + Math.round(loc.acc) + ' m' : '';
@@ -366,6 +489,24 @@
     el.className = isErr ? 'err' : '';
   }
 
+  // ---------- city name via OpenStreetMap Nominatim (one lookup per location) ----------
+  function lookupPlace(l) {
+    var url = 'https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10'
+      + '&lat=' + l.lat + '&lon=' + l.lon
+      + '&accept-language=' + encodeURIComponent(navigator.language || 'en');
+    fetch(url, { headers: { 'Accept': 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) {
+        var a = j.address || {};
+        var city = a.city || a.town || a.village || a.municipality || a.county || a.state || '';
+        l.place = [city, a.country].filter(Boolean).join(', ') || j.display_name || 'Unknown';
+      })
+      .catch(function () { l.place = 'Unknown'; })
+      .then(function () {
+        if (loc === l) { renderLocation(); store(KEY_LOC, JSON.stringify(l)); }
+      });
+  }
+
   // ---------- theme: light when the sun is above the horizon, dark otherwise ----------
   function applyTheme(isDay) {
     var t = isDay ? 'light' : 'dark';
@@ -374,21 +515,31 @@
     }
   }
 
+  // ---------- date selection ----------
+  function setDate(ms) {
+    follow = ms === startOfDay(Date.now());
+    selStart = ms;
+    tick();
+  }
+
   // ---------- main tick (runs every second) ----------
   function tick() {
     if (!loc) return;
-    var now = new Date();
-    if (!day || day.key !== now.toDateString()) { day = computeDay(now); drawDay(); }
-    var p = sunPosition(now.getTime(), loc.lat, loc.lon);
-    applyTheme(p.el >= H0);
-    if (p.el >= -20) {
-      var q = project(p.az, p.el);
-      sunG.setAttribute('transform', 'translate(' + q[0].toFixed(2) + ',' + q[1].toFixed(2) + ')');
-      sunG.style.display = '';
-    } else {
-      sunG.style.display = 'none';
+    var nowMs = Date.now();
+
+    if (follow) selStart = startOfDay(nowMs);   // keeps "today" correct across midnight
+    if (!day || day.start !== selStart) {
+      day = computeDay(selStart);
+      drawDay();
     }
-    renderInfo(now);
+    $('dateInput').value = ymd(selStart);
+
+    var p = sunPosition(nowMs, loc.lat, loc.lon);
+    applyTheme(p.el >= H0);
+    if (follow) placeSun(p); else sunG.style.display = 'none';
+
+    renderSun(p, nowMs);
+    renderDay(nowMs);
   }
 
   // ---------- location ----------
@@ -397,6 +548,7 @@
     day = null;
     if (persist !== false) store(KEY_LOC, JSON.stringify(l));
     renderLocation();
+    if (l.place === undefined) lookupPlace(l);
     $('inLat').value = l.lat.toFixed(4);
     $('inLon').value = l.lon.toFixed(4);
     tick();
@@ -468,6 +620,16 @@
     $('f12').setAttribute('aria-pressed', String(!fmt24));
     $('f24').setAttribute('aria-pressed', String(fmt24));
 
+    // Date controls
+    $('dateInput').value = ymd(selStart);
+    $('dateInput').addEventListener('change', function () {
+      var ms = parseYmd(this.value);
+      if (ms !== null) setDate(ms);
+    });
+    $('prevDay').addEventListener('click', function () { setDate(addDays(selStart, -1)); });
+    $('nextDay').addEventListener('click', function () { setDate(addDays(selStart, 1)); });
+    $('todayBtn').addEventListener('click', function () { setDate(startOfDay(Date.now())); });
+
     set('tz', (Intl.DateTimeFormat().resolvedOptions().timeZone) || '—');
 
     $('relocate').addEventListener('click', locateDevice);
@@ -486,7 +648,8 @@
     var saved = null;
     try { saved = JSON.parse(load(KEY_LOC)); } catch (e) {}
     if (saved && isFinite(saved.lat) && isFinite(saved.lon)) {
-      setLocation({ lat: saved.lat, lon: saved.lon, acc: saved.acc || null, source: 'saved', time: saved.time || Date.now() }, false);
+      setLocation({ lat: saved.lat, lon: saved.lon, acc: saved.acc || null, source: 'saved',
+                    time: saved.time || Date.now(), place: saved.place }, false);
     }
 
     setInterval(tick, 1000);
