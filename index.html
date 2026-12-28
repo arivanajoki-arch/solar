@@ -50,6 +50,8 @@
   form.manual { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
   form.manual input { width: 120px; font: inherit; color: var(--fg); background: var(--bg);
     border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; }
+  form.city { margin-top: 10px; }
+  form.city input { flex: 1 1 200px; width: auto; }
   a { color: var(--btn-on); }
 
   /* SVG styling */
@@ -148,6 +150,10 @@
       <p class="muted"><a id="mapLink" href="#" target="_blank" rel="noopener" hidden>Show on map</a></p>
       <button id="relocate" type="button">Use device location</button>
       <div id="status" role="status" aria-live="polite"></div>
+      <form id="cityForm" class="manual city">
+        <input id="inCity" type="text" placeholder="City name, e.g. Helsinki" aria-label="City name" autocomplete="off">
+        <button type="submit">Find city</button>
+      </form>
       <form id="manual" class="manual">
         <input id="inLat" type="number" step="any" min="-90" max="90" placeholder="Latitude" aria-label="Latitude">
         <input id="inLon" type="number" step="any" min="-180" max="180" placeholder="Longitude" aria-label="Longitude">
@@ -174,7 +180,7 @@
   var day = null;          // computed day information
   var fmt24 = false;
   var follow = true;       // true when the selected date is today (keeps it on today across midnight)
-  var selStart = startOfDay(Date.now());  // local midnight of the selected date (ms)
+  var selStart = dayKeyOf(Date.now());    // day key (UTC midnight) of the selected calendar date
   var hourGroup, trackAll, trackDay, sunG, watchdog = null;
 
   // ---------- storage helpers (localStorage can throw in some privacy modes) ----------
@@ -183,13 +189,43 @@
 
   // ---------- date helpers ----------
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
-  function startOfDay(ms) { var d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
-  function addDays(ms, n) { var d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n).getTime(); }
-  function ymd(ms) { var d = new Date(ms); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  // A "day key" is a calendar date stored as UTC midnight, so it does not depend on the browser's zone.
+  function addDays(key, n) { return key + n * 86400000; }
+  function ymd(key) { var d = new Date(key); return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()); }
   function parseYmd(s) {
     var p = String(s).split('-').map(Number);
     if (p.length !== 3 || p.some(isNaN)) return null;
-    return new Date(p[0], p[1] - 1, p[2]).getTime();
+    return Date.UTC(p[0], p[1] - 1, p[2]);
+  }
+  // Wall-clock parts of an instant in the selected location's time zone (loc.tz).
+  var partsFmt = null, partsFmtZone = null;
+  function zoneParts(ms) {
+    var zone = loc ? loc.tz : undefined;
+    if (!partsFmt || partsFmtZone !== zone) {
+      partsFmtZone = zone;
+      partsFmt = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23',
+        year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' });
+    }
+    var o = {};
+    partsFmt.formatToParts(new Date(ms)).forEach(function (p) { o[p.type] = p.value; });
+    return { y: +o.year, mo: +o.month, d: +o.day, h: +o.hour % 24, mi: +o.minute, s: +o.second };
+  }
+  // Offset of the location's zone from UTC (ms) at instant ms.
+  function zoneOffset(ms) {
+    var p = zoneParts(ms);
+    return Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi, p.s) - Math.floor(ms / 1000) * 1000;
+  }
+  // Day key of the calendar date that instant ms falls on in the location's zone.
+  function dayKeyOf(ms) { var p = zoneParts(ms); return Date.UTC(p.y, p.mo - 1, p.d); }
+  // Absolute instant of wall-clock minute-of-day `minutes` on a day key, in the location's zone.
+  function instantAt(key, minutes) {
+    var wall = key + minutes * 60000;
+    var t = wall - zoneOffset(wall);
+    return wall - zoneOffset(t);
+  }
+  function fmtUtcOffset(ms) {
+    var m = Math.round(zoneOffset(ms) / 60000), sign = m < 0 ? '-' : '+', a = Math.abs(m);
+    return 'UTC' + sign + pad(Math.floor(a / 60)) + (a % 60 ? ':' + pad(a % 60) : '');
   }
 
   // ---------- SVG helpers ----------
@@ -242,8 +278,8 @@
   }
 
   // ---------- day computation: samples, crossings, daylight, twilight, golden/blue hour ----------
-  function computeDay(start) {
-    var end = addDays(start, 1);
+  function computeDay(key) {
+    var start = instantAt(key, 0), end = instantAt(addDays(key, 1), 0);
     var N = Math.round((end - start) / 60000);
     var step = (end - start) / N;
     var s = [], i;
@@ -302,7 +338,7 @@
     for (i = 1; i < s.length; i++) if (s[i].el > s[maxI].el) maxI = i;
 
     return {
-      start: start,
+      start: key,
       N: N,
       s: s,
       rise: rise,
@@ -380,9 +416,8 @@
 
   function drawHours() {
     hourGroup.innerHTML = '';
-    var base = new Date(day.start);
     for (var h = 0; h < 24; h++) {
-      var t = new Date(base.getFullYear(), base.getMonth(), base.getDate(), h).getTime();
+      var t = instantAt(day.start, h * 60);
       var p = sunPosition(t, loc.lat, loc.lon);
       if (p.el < 0) continue;
       var q = project(p.az, p.el);
@@ -406,11 +441,11 @@
     if (fmt24) return pad(h) + ':' + pad(m);
     return (h % 12 || 12) + ':' + pad(m) + (h < 12 ? ' AM' : ' PM');
   }
-  function fmtTime(ms) { var d = new Date(ms); return fmtClockParts(d.getHours(), d.getMinutes()); }
+  function fmtTime(ms) { var p = zoneParts(ms); return fmtClockParts(p.h, p.mi); }
   function fmtHour(h) { return fmt24 ? pad(h) + ':00' : (h % 12 || 12) + (h < 12 ? ' AM' : ' PM'); }
   function fmtClock(ms) {
-    var d = new Date(ms);
-    var h = d.getHours(), m = d.getMinutes(), s = d.getSeconds();
+    var p = zoneParts(ms);
+    var h = p.h, m = p.mi, s = p.s;
     if (fmt24) return pad(h) + ':' + pad(m) + ':' + pad(s);
     return (h % 12 || 12) + ':' + pad(m) + ':' + pad(s) + (h < 12 ? ' AM' : ' PM');
   }
@@ -444,7 +479,7 @@
 
   function renderDay(nowMs) {
     set('dateLong', new Date(day.start).toLocaleDateString(undefined,
-      { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' }));
+      { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }));
 
     var sr = day.sunrise != null ? fmtTime(day.sunrise)
            : (day.startsUp ? 'Up all day' : 'No sunrise');
@@ -475,7 +510,8 @@
     }
     set('place', loc.place === undefined ? 'Looking up…' : loc.place);
     set('loc', fmtCoord(loc.lat, 'N', 'S') + ',  ' + fmtCoord(loc.lon, 'E', 'W'));
-    var src = { device: 'Device location', manual: 'Entered manually', saved: 'Saved (last known)' }[loc.source] || '—';
+    var src = { device: 'Device location', manual: 'Entered manually', city: 'City name lookup',
+                saved: 'Saved (last known)' }[loc.source] || '—';
     var acc = loc.acc ? ' · ±' + Math.round(loc.acc) + ' m' : '';
     set('locMeta', src + acc + ' · ' + new Date(loc.time).toLocaleString());
     var link = $('mapLink');
@@ -507,6 +543,35 @@
       });
   }
 
+  // ---------- city name to coordinates via OpenStreetMap Nominatim (forward search) ----------
+  var cityReq = 0;   // id of the latest city search; older replies are ignored
+  function geocodeCity(query) {
+    var id = ++cityReq;
+    setStatus('Looking up "' + query + '"…');
+    var url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1'
+      + '&q=' + encodeURIComponent(query)
+      + '&accept-language=' + encodeURIComponent(navigator.language || 'en');
+    fetch(url, { headers: { 'Accept': 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (list) {
+        if (id !== cityReq) return;
+        if (!list || !list.length) {
+          setStatus('No place found for "' + query + '". Try another spelling, or enter coordinates below.', true);
+          return;
+        }
+        var hit = list[0], a = hit.address || {};
+        var name = hit.name || a.city || a.town || a.village || query;
+        var place = [name, a.country].filter(Boolean).join(', ');
+        setLocation({ lat: parseFloat(hit.lat), lon: parseFloat(hit.lon), acc: null,
+                      source: 'city', time: Date.now(), place: place });
+        setStatus('Using ' + place + '.');
+      })
+      .catch(function () {
+        if (id !== cityReq) return;
+        setStatus('City lookup failed. Check your connection, or enter coordinates below.', true);
+      });
+  }
+
   // ---------- theme: light when the sun is above the horizon, dark otherwise ----------
   function applyTheme(isDay) {
     var t = isDay ? 'light' : 'dark';
@@ -517,7 +582,7 @@
 
   // ---------- date selection ----------
   function setDate(ms) {
-    follow = ms === startOfDay(Date.now());
+    follow = ms === dayKeyOf(Date.now());
     selStart = ms;
     tick();
   }
@@ -527,12 +592,13 @@
     if (!loc) return;
     var nowMs = Date.now();
 
-    if (follow) selStart = startOfDay(nowMs);   // keeps "today" correct across midnight
+    if (follow) selStart = dayKeyOf(nowMs);   // keeps "today" correct across midnight
     if (!day || day.start !== selStart) {
       day = computeDay(selStart);
       drawDay();
     }
     $('dateInput').value = ymd(selStart);
+    set('tz', loc.tz + ' · ' + fmtUtcOffset(nowMs));
 
     var p = sunPosition(nowMs, loc.lat, loc.lon);
     applyTheme(p.el >= H0);
@@ -543,12 +609,38 @@
   }
 
   // ---------- location ----------
+  // Until the real zone is known, use a whole-hour zone derived from the longitude.
+  function fallbackZone(lon) {
+    var h = Math.round(lon / 15);
+    if (h === 0) return 'UTC';
+    return 'Etc/GMT' + (h > 0 ? '-' : '+') + Math.min(Math.abs(h), 14);
+  }
+
+  // ---------- IANA time zone of a coordinate via Open-Meteo (it reports the zone with timezone=auto) ----------
+  function lookupZone(l) {
+    var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + l.lat + '&longitude=' + l.lon
+      + '&current=temperature_2m&timezone=auto';
+    fetch(url)
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) {
+        if (!j.timezone) throw new Error('no zone');
+        l.tz = j.timezone;
+        l.zoneChecked = true;
+      })
+      .catch(function () { /* keep the fallback zone; a later load retries */ })
+      .then(function () {
+        if (loc === l) { store(KEY_LOC, JSON.stringify(l)); day = null; renderLocation(); tick(); }
+      });
+  }
+
   function setLocation(l, persist) {
     loc = l;
     day = null;
+    if (!l.tz) l.tz = fallbackZone(l.lon);
     if (persist !== false) store(KEY_LOC, JSON.stringify(l));
     renderLocation();
     if (l.place === undefined) lookupPlace(l);
+    if (!l.zoneChecked) lookupZone(l);
     $('inLat').value = l.lat.toFixed(4);
     $('inLon').value = l.lon.toFixed(4);
     tick();
@@ -628,11 +720,17 @@
     });
     $('prevDay').addEventListener('click', function () { setDate(addDays(selStart, -1)); });
     $('nextDay').addEventListener('click', function () { setDate(addDays(selStart, 1)); });
-    $('todayBtn').addEventListener('click', function () { setDate(startOfDay(Date.now())); });
+    $('todayBtn').addEventListener('click', function () { setDate(dayKeyOf(Date.now())); });
 
-    set('tz', (Intl.DateTimeFormat().resolvedOptions().timeZone) || '—');
+    set('tz', '—');
 
     $('relocate').addEventListener('click', locateDevice);
+    $('cityForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var q = $('inCity').value.trim();
+      if (!q) { setStatus('Type a city name first.', true); return; }
+      geocodeCity(q);
+    });
     $('manual').addEventListener('submit', function (e) {
       e.preventDefault();
       var lat = parseFloat($('inLat').value), lon = parseFloat($('inLon').value);
