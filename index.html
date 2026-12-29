@@ -38,8 +38,11 @@
   #dialWrap { width: max(280px, min(96vw, calc(100vh - 150px))); aspect-ratio: 1 / 1; }
   #dial { width: 100%; height: 100%; display: block; overflow: visible; }
 
-  .panel { display: flex; flex-direction: column; gap: 12px; width: min(100%, 420px); }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  /* Side panel: cards flow into as many columns as fit (one column on phones). */
+  .panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px;
+    width: min(100%, 860px); align-items: start; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+    min-width: 0; }
   .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin: 0; }
   dt { color: var(--muted); }
@@ -52,6 +55,16 @@
     border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; }
   form.city { margin-top: 10px; }
   form.city input { flex: 1 1 200px; width: auto; }
+  .map { display: block; width: 100%; height: 180px; border: 1px solid var(--line);
+    border-radius: 8px; margin: 2px 0 8px; }
+  .wxNow { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+  .wxTemp { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .wxSub { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 12px 0 6px; }
+  .wxDays { display: flex; flex-direction: column; gap: 4px; }
+  .wxRow { display: grid; grid-template-columns: 1fr 1.6fr auto 3.2em; gap: 8px; font-size: 14px;
+    font-variant-numeric: tabular-nums; align-items: baseline; }
+  .wxRow .wxRain { color: var(--muted); text-align: right; }
+  .wxRow .wxDesc { color: var(--muted); }
   a { color: var(--btn-on); }
 
   /* SVG styling */
@@ -71,10 +84,11 @@
   .hour-label { fill: var(--hour); font-size: 4px; text-anchor: middle; }
   .sun-dot { fill: var(--sun); stroke: var(--fg); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 
+  /* Wide landscape screens: sun path on the left, cards in columns on the right. */
   @media (min-width: 900px) and (min-aspect-ratio: 1/1) {
-    main { flex-direction: row; align-items: flex-start; justify-content: center; gap: 28px; }
-    #dialWrap { width: max(360px, min(calc(100vh - 110px), calc(100vw - 460px))); }
-    .panel { width: 380px; }
+    main { flex-direction: row; align-items: flex-start; justify-content: center; gap: 24px; padding: 0 20px 16px; }
+    #dialWrap { width: clamp(340px, min(calc(100vh - 110px), 36vw), 520px); }
+    .panel { width: min(calc(100vw - 36vw - 80px), 860px); }
   }
 </style>
 </head>
@@ -101,6 +115,44 @@
   </div>
 
   <aside class="panel">
+    <section class="card">
+      <h2>Location</h2>
+      <dl>
+        <dt>Place</dt><dd id="place">Not set</dd>
+        <dt>Coordinates</dt><dd id="loc">Not set</dd>
+        <dt>Source</dt><dd id="locMeta">—</dd>
+      </dl>
+      <iframe id="map" class="map" title="Map of the selected location" loading="lazy" hidden></iframe>
+      <p class="muted"><a id="mapLink" href="#" target="_blank" rel="noopener" hidden>Show on map</a></p>
+      <button id="relocate" type="button">Use device location</button>
+      <div id="status" role="status" aria-live="polite"></div>
+      <form id="cityForm" class="manual city">
+        <input id="inCity" type="text" placeholder="City name, e.g. Helsinki" aria-label="City name" autocomplete="off">
+        <button type="submit">Find city</button>
+      </form>
+      <form id="manual" class="manual">
+        <input id="inLat" type="number" step="any" min="-90" max="90" placeholder="Latitude" aria-label="Latitude">
+        <input id="inLon" type="number" step="any" min="-180" max="180" placeholder="Longitude" aria-label="Longitude">
+        <button type="submit">Use these</button>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>Weather</h2>
+      <div class="wxNow">
+        <span id="wxTemp" class="wxTemp">—</span>
+        <span id="wxDesc" class="muted">—</span>
+      </div>
+      <dl>
+        <dt>Feels like</dt><dd id="wxFeels">—</dd>
+        <dt>Wind</dt><dd id="wxWind">—</dd>
+        <dt>Humidity</dt><dd id="wxHum">—</dd>
+      </dl>
+      <div class="wxSub">7-day forecast</div>
+      <div id="wxDays" class="wxDays"></div>
+      <p class="muted" id="wxMeta">Forecast by Open-Meteo, in the location's time zone.</p>
+    </section>
+
     <section class="card">
       <h2>Sun now</h2>
       <dl>
@@ -140,26 +192,6 @@
       </dl>
     </section>
 
-    <section class="card">
-      <h2>Location</h2>
-      <dl>
-        <dt>Place</dt><dd id="place">Not set</dd>
-        <dt>Coordinates</dt><dd id="loc">Not set</dd>
-        <dt>Source</dt><dd id="locMeta">—</dd>
-      </dl>
-      <p class="muted"><a id="mapLink" href="#" target="_blank" rel="noopener" hidden>Show on map</a></p>
-      <button id="relocate" type="button">Use device location</button>
-      <div id="status" role="status" aria-live="polite"></div>
-      <form id="cityForm" class="manual city">
-        <input id="inCity" type="text" placeholder="City name, e.g. Helsinki" aria-label="City name" autocomplete="off">
-        <button type="submit">Find city</button>
-      </form>
-      <form id="manual" class="manual">
-        <input id="inLat" type="number" step="any" min="-90" max="90" placeholder="Latitude" aria-label="Latitude">
-        <input id="inLon" type="number" step="any" min="-180" max="180" placeholder="Longitude" aria-label="Longitude">
-        <button type="submit">Use these</button>
-      </form>
-    </section>
   </aside>
 </main>
 
@@ -506,7 +538,7 @@
   function renderLocation() {
     if (!loc) {
       set('loc', 'Not set'); set('locMeta', '—'); set('place', 'Not set');
-      $('mapLink').hidden = true; return;
+      $('mapLink').hidden = true; $('map').hidden = true; return;
     }
     set('place', loc.place === undefined ? 'Looking up…' : loc.place);
     set('loc', fmtCoord(loc.lat, 'N', 'S') + ',  ' + fmtCoord(loc.lon, 'E', 'W'));
@@ -517,6 +549,13 @@
     var link = $('mapLink');
     link.href = 'https://www.openstreetmap.org/?mlat=' + loc.lat + '&mlon=' + loc.lon + '#map=9/' + loc.lat + '/' + loc.lon;
     link.hidden = false;
+    // Small OpenStreetMap view centred on the location (bbox = left,bottom,right,top).
+    var d = 0.05, frame = $('map');
+    var src = 'https://www.openstreetmap.org/export/embed.html?layer=mapnik&bbox='
+      + [loc.lon - d, loc.lat - d, loc.lon + d, loc.lat + d].join(',')
+      + '&marker=' + loc.lat + ',' + loc.lon;
+    if (frame.getAttribute('src') !== src) frame.setAttribute('src', src);
+    frame.hidden = false;
   }
 
   function setStatus(msg, isErr) {
@@ -633,6 +672,66 @@
       });
   }
 
+  // ---------- weather forecast via Open-Meteo (current conditions + 7 days, in the location's zone) ----------
+  var WX = { 0: 'Clear sky', 1: 'Mainly clear', 2: 'Partly cloudy', 3: 'Overcast', 45: 'Fog', 48: 'Rime fog',
+    51: 'Light drizzle', 53: 'Drizzle', 55: 'Heavy drizzle', 56: 'Freezing drizzle', 57: 'Heavy freezing drizzle',
+    61: 'Light rain', 63: 'Rain', 65: 'Heavy rain', 66: 'Freezing rain', 67: 'Heavy freezing rain',
+    71: 'Light snow', 73: 'Snow', 75: 'Heavy snow', 77: 'Snow grains', 80: 'Light showers', 81: 'Showers',
+    82: 'Violent showers', 85: 'Snow showers', 86: 'Heavy snow showers', 95: 'Thunderstorm',
+    96: 'Thunderstorm with hail', 99: 'Thunderstorm with heavy hail' };
+  function wxText(code) { return WX[code] || 'Unknown'; }
+
+  function fetchWeather(l) {
+    set('wxDesc', 'Loading…');
+    var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + l.lat + '&longitude=' + l.lon
+      + '&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code'
+      + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max'
+      + '&forecast_days=7&timezone=auto';
+    fetch(url)
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) { if (loc === l) renderWeather(j); })
+      .catch(function () { if (loc === l) renderWeatherError(); });
+  }
+
+  function renderWeather(j) {
+    var c = j.current || {}, d = j.daily || {};
+    set('wxTemp', Math.round(c.temperature_2m) + '°C');
+    set('wxDesc', wxText(c.weather_code));
+    set('wxFeels', Math.round(c.apparent_temperature) + '°C');
+    set('wxWind', Math.round(c.wind_speed_10m) + ' km/h');
+    set('wxHum', Math.round(c.relative_humidity_2m) + '%');
+    var box = $('wxDays');
+    box.textContent = '';
+    (d.time || []).forEach(function (date, i) {
+      var row = document.createElement('div');
+      row.className = 'wxRow';
+      var day = document.createElement('span');
+      day.textContent = new Date(date + 'T12:00:00Z').toLocaleDateString(undefined,
+        { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+      var desc = document.createElement('span');
+      desc.className = 'wxDesc';
+      desc.textContent = wxText(d.weather_code[i]);
+      var temps = document.createElement('span');
+      temps.textContent = Math.round(d.temperature_2m_max[i]) + '° / ' + Math.round(d.temperature_2m_min[i]) + '°';
+      var rain = document.createElement('span');
+      rain.className = 'wxRain';
+      var p = d.precipitation_probability_max ? d.precipitation_probability_max[i] : null;
+      rain.textContent = p == null ? '—' : p + '%';
+      row.appendChild(day); row.appendChild(desc); row.appendChild(temps); row.appendChild(rain);
+      box.appendChild(row);
+    });
+    set('wxMeta', 'Forecast by Open-Meteo · updated ' + new Date().toLocaleTimeString(undefined,
+      { hour: '2-digit', minute: '2-digit' }));
+  }
+
+  function renderWeatherError() {
+    set('wxTemp', '—');
+    set('wxDesc', 'Weather unavailable');
+    set('wxFeels', '—'); set('wxWind', '—'); set('wxHum', '—');
+    $('wxDays').textContent = '';
+    set('wxMeta', 'Could not load the forecast. It will retry automatically.');
+  }
+
   function setLocation(l, persist) {
     loc = l;
     day = null;
@@ -641,6 +740,7 @@
     renderLocation();
     if (l.place === undefined) lookupPlace(l);
     if (!l.zoneChecked) lookupZone(l);
+    fetchWeather(l);
     $('inLat').value = l.lat.toFixed(4);
     $('inLon').value = l.lon.toFixed(4);
     tick();
@@ -751,6 +851,7 @@
     }
 
     setInterval(tick, 1000);
+    setInterval(function () { if (loc) fetchWeather(loc); }, 30 * 60 * 1000);
     locateDevice();
   }
 
